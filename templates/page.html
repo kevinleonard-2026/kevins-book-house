@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141110">
+<meta name="mobile-web-app-capable" content="yes">
+<title>{% block title %}Kevin's Book House{% endblock %}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@1,400;1,500;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head><body>
+<div class="grain"></div>
+<header class="bar"><nav id="nl"></nav><a class="logo" onclick="go('home')"><b>Kevin's Book House</b><small>NOVELS &amp; PAPER</small></a><nav id="nr"></nav></header>
+<nav class="tabs" id="tabs" aria-label="Shelf"><span id="ind"></span></nav>
+<section id="shelf" aria-label="Bookshelf"><div id="stage"></div></section>
+<div id="cap" aria-live="polite"><div class="mk" id="cn"></div><div class="mk" id="cs"></div><div class="mk" id="cy"></div></div>
+<button class="arr" id="pv" aria-label="Previous book"><svg width="18" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M5 1L1 5l4 4M1 5h16"/></svg></button>
+<button class="arr" id="nx" aria-label="Next book"><svg width="18" height="10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M13 1l4 4-4 4M17 5H1"/></svg></button>
+<footer id="foot"><span class="lbl">© Kevin's Book House. All rights reserved.</span><span class="lbl"><a href="#">FB</a> / <a href="#">TW</a></span></footer>
+<div id="pg" class="ov"></div><div id="det" class="ov" role="dialog" aria-modal="true" aria-label="Book detail"></div><div id="adm" class="ov"></div><div id="mod"></div><div id="tst" class="lbl"></div><div id="tst" class="lbl"></div><div id="lg" class="lgl"></div>
+<div id="cur"><u></u><i></i><b>OPEN</b></div>
+{% block extra %}{% endblock %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body></html>
