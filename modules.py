@@ -1,13 +1,14 @@
 """Business logic: login, checkout, stock, stats, wishlist, reviews, discounts, receipts and generic CRUD."""
 import secrets,base64,hashlib,os
 from database import conn,q
+import ebooks
 HERE=os.path.dirname(os.path.abspath(__file__));KEY=os.path.join(HERE,'secret.key')
 if not os.path.exists(KEY):open(KEY,'w').write(os.urandom(16).hex())
 SALT=open(KEY).read().strip()
 hp=lambda p:'p$'+hashlib.pbkdf2_hmac('sha256',p.encode(),SALT.encode(),120000).hex()
 hp_old=lambda p:hashlib.sha256((SALT+p).encode()).hexdigest()
-TB=['admins','customers','books','authors','categories','book_authors','suppliers','inventory','sales','sale_items','orders','order_items','reservations','bookings','payments','wishlist','reviews','discounts','wallet_tx','notifications','settings']
-BOOKS="""SELECT b.*,c.name cat,COALESCE(i.qty,0) qty,COALESCE(i.low_stock,5) low_stock,
+TB=['admins','customers','books','authors','categories','book_authors','suppliers','inventory','sales','sale_items','orders','order_items','reservations','bookings','payments','wishlist','reviews','discounts','wallet_tx','notifications','settings','outbox']
+BOOKS="""SELECT b.*,c.name cat,CASE WHEN b.kind='ebook' THEN 9999 ELSE COALESCE(i.qty,0) END qty,COALESCE(i.low_stock,5) low_stock,
 (SELECT group_concat(a.name,', ') FROM book_authors ba JOIN authors a ON a.id=ba.author_id WHERE ba.book_id=b.id) authors,
 (SELECT group_concat(author_id) FROM book_authors WHERE book_id=b.id) author_ids,
 COALESCE((SELECT sum(qty) FROM sale_items WHERE book_id=b.id),0)+COALESCE((SELECT sum(qty) FROM order_items WHERE book_id=b.id),0) sold,
@@ -47,6 +48,8 @@ def bought(u,bid):
     return bool(q("select 1 x from order_items oi join orders o on o.id=oi.order_id where o.customer_id=? and oi.book_id=? and o.status!='cancelled'",(u,bid),True))
 def handle(m,P,b,token):
     u=tok_get(token);adm=bool(u and u[0]=='a');cus=bool(u and u[0]=='c');t=P[0];i=P[1] if len(P)>1 else None
+    ebooks.tick()
+    if t=='ebook':return ebooks.handle(m,P,b,u)
     if t=='login':
         tb='admins' if b.get('role')=='admin' else 'customers'
         pw=b['password'];h=hp(pw);r=q(f'select * from {tb} where email=?',(b['email'].lower().strip(),),True)
@@ -60,7 +63,7 @@ def handle(m,P,b,token):
         f='static/uploads/%s.%s'%(secrets.token_hex(8),ext);open(os.path.join(HERE,f),'wb').write(base64.b64decode(d));return {'url':'/'+f}
     if t=='me':
         if not cus:raise PermissionError
-        o=q('select * from orders where customer_id=? order by id desc',(u[1],))
+        o=q("select * from orders where customer_id=? and coalesce(kind,'physical')!='ebook' order by id desc",(u[1],))
         for x in o:x['items']=q('select oi.*,b.title from order_items oi join books b on b.id=oi.book_id where order_id=?',(x['id'],))
         return {'orders':o,'reservations':q('select r.*,b.title,k.pickup_at from reservations r join books b on b.id=r.book_id left join bookings k on k.reservation_id=r.id where customer_id=? order by r.id desc',(u[1],))}
     if t=='notifications':
@@ -156,8 +159,9 @@ def handle(m,P,b,token):
             cid=u[1]
         c=conn();rows=[];tot=0
         for it in b['items']:
-            n=int(it['qty']);bk=c.execute('select title,price,sale_price from books where id=?',(it['book_id'],)).fetchone();st=c.execute('select qty from inventory where book_id=?',(it['book_id'],)).fetchone()
+            n=int(it['qty']);bk=c.execute('select title,price,sale_price,kind from books where id=?',(it['book_id'],)).fetchone();st=c.execute('select qty from inventory where book_id=?',(it['book_id'],)).fetchone()
             if not bk:raise Exception('Unknown book %s'%it['book_id'])
+            if bk['kind']=='ebook':raise Exception('E-books are bought with the Buy e-book button on the book page')
             if not st or st[0]<n:raise Exception('Not enough stock for '+bk['title'])
             p=bk['sale_price'] if bk['sale_price'] and 0<bk['sale_price']<bk['price'] else bk['price']
             rows.append((it['book_id'],n,p,bk['title']));tot+=n*p
@@ -201,14 +205,19 @@ def handle(m,P,b,token):
         return {'books':one('select count(*) v from books'),'customers':one('select count(*) v from customers'),'orders':one('select count(*) v from orders'),'sales':one('select count(*) v from sales'),
           'revenue':one('select (select coalesce(sum(total),0) from sales)+(select coalesce(sum(total),0) from orders where status!="cancelled") v'),
           'pending':one('select count(*) v from reservations where status="pending"'),
-          'low':q('select b.title,i.qty,i.low_stock from inventory i join books b on b.id=i.book_id where i.qty<=i.low_stock order by i.qty'),
+          'low':q("select b.title,i.qty,i.low_stock from inventory i join books b on b.id=i.book_id where i.qty<=i.low_stock and coalesce(b.kind,'physical')!='ebook' order by i.qty"),
           'top':sorted(q(BOOKS),key=lambda x:-x['sold'])[:8],
           'months':q("select m,sum(t) t from (select substr(created,1,7) m,total t from sales union all select substr(created,1,7),total from orders where status!='cancelled') group by m order by m desc limit 12")}
     if t not in TB:raise Exception('Unknown resource')
     pub=t in('books','authors','categories')
     if m=='GET':
         if not(pub or adm):raise PermissionError
-        if t=='books':return q(BOOKS)
+        if t=='books':
+            rows=q(BOOKS)
+            if not adm:
+                for x in rows:x.pop('ebook_file',None)
+            return rows
+        if t=='orders':return q("select * from orders where coalesce(kind,'physical')!='ebook' order by id desc")
         if t=='authors':
             a=q('select * from authors order by name')
             for x in a:x['books']=q('select b.id,b.title from books b join book_authors ba on ba.book_id=b.id where ba.author_id=?',(x['id'],))
@@ -228,6 +237,7 @@ def handle(m,P,b,token):
     if 'email' in d:d['email']=d['email'].lower().strip()
     if t=='discounts' and 'code' in d:d['code']=(d['code'] or '').upper().strip()
     if 'sale_price' in d and d['sale_price'] in('',None):d['sale_price']=None
+    if t=='books' and d.get('ebook_file')=='':d.pop('ebook_file')
     if m=='DELETE':
         if t=='books':c.execute('delete from book_authors where book_id=?',(i,));c.execute('delete from inventory where book_id=?',(i,))
         c.execute(f'delete from {t} where id=?',(i,));c.commit();c.close();return {'ok':1}

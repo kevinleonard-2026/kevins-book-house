@@ -6,3 +6,4 @@ secret.key
 static/uploads/*
 !static/uploads/.gitkeep
 .env
+private/
